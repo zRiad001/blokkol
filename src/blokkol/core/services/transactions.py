@@ -32,6 +32,7 @@ from blokkol.core.domain.models import (
     STATUSES,
     UNSET,
     Item,
+    ItemDraft,
     ItemPatch,
     NewItem,
     NewTransaction,
@@ -42,6 +43,7 @@ from blokkol.core.domain.models import (
     TxnFilter,
     changes_of,
 )
+from blokkol.core.domain.reconcile import line_total, reconcile_difference
 from blokkol.core.domain.timeutil import offset_minutes, to_utc_string, utc_now
 from blokkol.core.ids import new_id
 from blokkol.core.ports import Repositories, UnitOfWorkFactory
@@ -64,8 +66,14 @@ class TransactionService:
 
     # ------------------------------------------------------------------ writes
 
-    def add_transaction(self, new: NewTransaction, items: Sequence[NewItem] = ()) -> Transaction:
-        """Create a transaction, optionally with items that must reconcile exactly."""
+    def add_transaction(
+        self, new: NewTransaction, items: Sequence[NewItem] = (), *, require_exact: bool = True
+    ) -> Transaction:
+        """Create a transaction, optionally with items.
+
+        By default items must reconcile exactly. ``require_exact=False`` (used by editors
+        that show a live reconcile indicator) only refuses over-allocation.
+        """
         now = self._now()
         with self._uow() as r:
             account = r.accounts.get(new.account_id)
@@ -97,8 +105,10 @@ class TransactionService:
                 self._build_item(r, txn, item, position, now) for position, item in enumerate(items)
             ]
             if built:
-                difference = txn.amount_minor - txn.adjustment_minor - _sum_items(built)
-                if difference != 0:
+                difference = reconcile_difference(
+                    txn.amount_minor, txn.adjustment_minor, (i.line_total_minor for i in built)
+                )
+                if difference < 0 or (require_exact and difference != 0):
                     raise ReconciliationError(
                         f"items ({_sum_items(built)}) plus adjustment ({txn.adjustment_minor}) "
                         f"must equal the amount ({txn.amount_minor}); off by {difference}",
@@ -154,7 +164,9 @@ class TransactionService:
             now = self._now()
             changes = changes_of(patch)
             item = replace(current, **changes, updated_at=now)
-            item = replace(item, line_total_minor=item.list_price_minor - item.discount_minor)
+            item = replace(
+                item, line_total_minor=line_total(item.list_price_minor, item.discount_minor)
+            )
             self._validate_item(r, item)
             others = [i for i in r.items.for_transaction(txn.id) if i.id != item.id]
             self._check_not_over_allocated(txn, _sum_items(others) + item.line_total_minor)
@@ -171,6 +183,54 @@ class TransactionService:
             now = self._now()
             r.items.soft_delete(item_id, now)
             self._touch(r, txn, now)
+
+    def save_items(
+        self,
+        txn_id: str,
+        drafts: Sequence[ItemDraft],
+        patch: TransactionPatch | None = None,
+    ) -> TransactionWithItems:
+        """Atomically apply an optional patch and make the items match ``drafts``.
+
+        Drafts with an ``item_id`` update that item, drafts without one are added, and
+        existing items not mentioned are removed. Row order becomes item position. As
+        with incremental writes the result may be under-allocated but never
+        over-allocated, and the whole call rolls back on any error.
+        """
+        with self._uow() as r:
+            current = self._require_transaction(r, txn_id)
+            now = self._now()
+            txn = current
+            if patch is not None:
+                txn = replace(self._apply_patch(current, patch), updated_at=now)
+                self._validate_transaction(r, txn)
+            existing = {i.id: i for i in r.items.for_transaction(txn_id)}
+            mentioned = {d.item_id for d in drafts if d.item_id is not None}
+            unknown = mentioned - existing.keys()
+            if unknown:
+                raise NotFoundError(f"item not found: {sorted(unknown)[0]}")
+            for item_id in existing.keys() - mentioned:
+                r.items.soft_delete(item_id, now)
+            saved: list[Item] = []
+            for position, draft in enumerate(drafts):
+                built = self._build_item(r, txn, draft.item, position, now)
+                if draft.item_id is None:
+                    r.items.add(built)
+                else:
+                    built = replace(
+                        built,
+                        id=draft.item_id,
+                        created_at=existing[draft.item_id].created_at,
+                    )
+                    r.items.update(built)
+                r.items.set_tags(built.id, built.tag_ids)
+                saved.append(built)
+            self._check_not_over_allocated(txn, _sum_items(saved))
+            txn = replace(txn, updated_at=now)
+            r.transactions.update(txn)
+            if txn.tag_ids != current.tag_ids:
+                r.transactions.set_tags(txn.id, txn.tag_ids)
+            return TransactionWithItems(txn, tuple(saved))
 
     def add_unallocated_item(self, txn_id: str) -> Item:
         """Close the gap with a plain "Other / unallocated" item for the remainder."""
@@ -232,12 +292,14 @@ class TransactionService:
             adjustment_minor=txn.adjustment_minor,
             items_total_minor=total,
             item_count=len(items),
-            difference_minor=txn.amount_minor - txn.adjustment_minor - total,
+            difference_minor=reconcile_difference(
+                txn.amount_minor, txn.adjustment_minor, (i.line_total_minor for i in items)
+            ),
         )
 
     @staticmethod
     def _check_not_over_allocated(txn: Transaction, items_total: int) -> None:
-        difference = txn.amount_minor - txn.adjustment_minor - items_total
+        difference = reconcile_difference(txn.amount_minor, txn.adjustment_minor, [items_total])
         if difference < 0:
             raise ReconciliationError(
                 f"items ({items_total}) plus adjustment ({txn.adjustment_minor}) "
@@ -319,7 +381,7 @@ class TransactionService:
             unit=new.unit,
             list_price_minor=new.list_price_minor,
             discount_minor=new.discount_minor,
-            line_total_minor=new.list_price_minor - new.discount_minor,
+            line_total_minor=line_total(new.list_price_minor, new.discount_minor),
             note=new.note,
             created_at=now,
             updated_at=now,

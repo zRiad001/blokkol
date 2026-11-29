@@ -23,7 +23,7 @@ dependencies = ["python-dateutil>=2.9"]
 
 [project.optional-dependencies]
 gui = ["flet>=1.0"]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "types-python-dateutil"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "types-python-dateutil", "flet>=1.0", "flet-web>=1.0"]
 
 [project.scripts]
 blokkol = "blokkol.apps.cli.main:run"
@@ -55,7 +55,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF"]
-ignore = ["RUF012"]
+ignore = ["RUF012", "E501"]  # E501: `ruff format` owns line wrapping
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["B011"]

@@ -237,6 +237,14 @@ class NewItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ItemDraft:
+    """One row of an item editor: an existing item (``item_id``) or a new one (``None``)."""
+
+    item: NewItem
+    item_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TransactionPatch:
     account_id: str | _Unset = UNSET
     direction: Direction | _Unset = UNSET
