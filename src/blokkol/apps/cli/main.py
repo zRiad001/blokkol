@@ -457,7 +457,7 @@ def cmd_import_csv(ctx: Context, args: argparse.Namespace, config: Config) -> in
     if result.errors:
         human += "\n" + "\n".join(f"warning: {e}" for e in result.errors)
     ctx.out(result, human)
-    return 1 if result.errors and not result.imported else 0
+    return 1 if result.errors and not (result.imported or result.skipped_duplicates) else 0
 
 
 # ------------------------------------------------------------------- parser

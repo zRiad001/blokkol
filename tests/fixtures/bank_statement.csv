@@ -1,0 +1,8 @@
+Date;Payee;Category;Amount;Memo
+2026-10-01;Employer Ltd;Salary;2.500,00;October salary
+2026-10-02;Lidl;Groceries;-23,40;
+2026-10-02;Coffee Corner;Eating out;-3,50;
+2026-10-02;Coffee Corner;Eating out;-3,50;second coffee
+2026-10-05;Landlord;Rent;-650,00;October rent
+not-a-date;Broken;;-1,00;
+2026-10-09;Lidl;Groceries;-12,10;

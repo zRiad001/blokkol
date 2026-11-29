@@ -165,3 +165,66 @@ def test_helpers() -> None:
         parse_when("next tuesday")
     assert table([["a", "bb"]], ["x", "y"]).splitlines()[1].startswith("-")
     assert to_jsonable({"a": (1, 2)}) == {"a": [1, 2]}
+
+
+# --- M4 commands ---------------------------------------------------------------
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def test_recurring_add_generate_confirm(cli: Cli) -> None:
+    cli.run("account", "add", "Main")
+    cli.run(
+        "recurring", "add", "--rrule", "FREQ=MONTHLY;BYMONTHDAY=1", "--account", "Main",
+        "--out", "650", "--label", "Rent", "--vendor", "Landlord", "--start", "2026-10-01",
+    )  # fmt: skip
+    first = cli.json("recurring", "generate", "--until", "2026-12-31")
+    assert [t["occurred_at"][:10] for t in first] == ["2026-11-01", "2026-12-01"]  # type: ignore[index]
+    assert "nothing new" in cli.run("recurring", "generate", "--until", "2026-12-31")  # idempotent
+    scheduled = cli.json("list", "--status", "scheduled")
+    assert len(scheduled) == 3  # type: ignore[arg-type]
+    txn_id = scheduled[-1]["id"]  # type: ignore[index]
+    done = cli.json("recurring", "confirm", txn_id, "--amount", "655")
+    assert (done["status"], done["amount_minor"]) == ("posted", 65500)
+
+
+def test_recurring_add_needs_exactly_one_direction_and_a_valid_rule(cli: Cli) -> None:
+    cli.run("account", "add", "Main")
+    assert "exactly one of --out or --in" in cli.fail(
+        "recurring", "add", "--rrule", "FREQ=DAILY", "--account", "Main"
+    )
+    assert "invalid rrule" in cli.fail(
+        "recurring", "add", "--rrule", "nonsense", "--account", "Main", "--out", "1"
+    )
+
+
+def test_report_summary_and_price(cli: Cli) -> None:
+    cli.run("account", "add", "Main")
+    for vendor, day, qty, unit, price in (("Lidl", "2026-10-02", "1500", "g", "3.00"),
+                                          ("Aldi", "2026-10-05", "2", "kg", "3.80")):  # fmt: skip
+        txn = cli.json("add", "--account", "Main", "--out", price, "--vendor", vendor,
+                       "--category", "Groceries", "--at", day)  # fmt: skip
+        cli.run("item", "add", txn["id"], "--name", "Flour", "--qty", qty, "--unit", unit,
+                "--list", price, "--product", "Flour")  # fmt: skip
+
+    summary = cli.run("report", "summary", "--by", "category", "--month", "2026-10")
+    assert "Groceries" in summary and "6.80 EUR" in summary
+    data = cli.json("report", "summary", "--by", "vendor", "--month", "2026-10")
+    assert {r["label"] for r in data["rows"]} == {"Lidl", "Aldi"}  # type: ignore[index]
+
+    price = cli.run("report", "price", "Flour")
+    assert "2.00 EUR/kg" in price  # 1500 g for 3.00
+    assert "1.90 EUR/kg" in price  # 2 kg for 3.80
+    assert "cheapest vendor" in price
+    cheapest_block = price.split("cheapest vendor")[1]
+    assert cheapest_block.index("Aldi") < cheapest_block.index("Lidl")  # Aldi is cheaper now
+
+
+def test_import_csv_command_is_rerunnable(cli: Cli) -> None:
+    cli.run("account", "add", "Checking")
+    args = ("import", "csv", str(FIXTURES / "bank_statement.csv"), "--mapping",
+            str(FIXTURES / "bank_mapping.toml"))  # fmt: skip
+    first = cli.run(*args)
+    assert "imported 6, skipped 0" in first and "warning: line 7" in first
+    assert "imported 0, skipped 6" in cli.run(*args)
+    assert len(cli.json("list", "--limit", "100")) == 6  # type: ignore[arg-type]
