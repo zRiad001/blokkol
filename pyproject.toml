@@ -65,3 +65,13 @@ python_version = "3.11"
 mypy_path = "src"
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+# Android/desktop packaging with `flet build` (M6). Run `python scripts/sync_migrations.py`
+# first. Prepared but NOT yet verified on a device; see docs/DECISIONS.md D-011.
+[tool.flet]
+product = "Blokkol"
+org = "io.github.blokkol"
+company = "Blokkol contributors"
+
+[tool.flet.app]
+path = "src"

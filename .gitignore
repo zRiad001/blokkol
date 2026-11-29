@@ -13,3 +13,6 @@ dist/
 .vs/
 .idea/
 .vscode/
+
+# packaged copy of schema/migrations, created by scripts/sync_migrations.py
+src/blokkol/migrations/

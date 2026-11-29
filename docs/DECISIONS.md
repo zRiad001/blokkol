@@ -48,5 +48,63 @@ and the part of the amount items do not cover (adjustment, unallocated remainder
 transaction category. `cheapest_vendor_for` ranks vendors by their latest price per base unit.
 
 ## D-010 Dependencies checked for Android (M2/M4)
-`core/` and `adapters/` depend only on the standard library and `python-dateutil` (pure Python,
-no native extension, only `six` as a transitive dependency). Flet is confined to `apps/gui`.
+`core/` and `adapters/` depend only on the standard library and `python-dateutil`. Checked in a
+clean virtualenv: installing the wheel pulls in exactly `python-dateutil` (pure Python, `py3-none-any`
+wheel) and `tzdata` (a data-only package), and nothing else. No native extension anywhere. Flet is
+confined to `apps/gui` and is an optional extra.
+
+## D-011 Android feasibility spike (M6): provisional GO for Flet, not yet proven on a device
+**What was not done:** no APK was built. The build machine has no Flutter SDK and no Android SDK,
+and `flet build apk` needs both (several GB of downloads plus accepting Android's SDK licence).
+That needs the owner's go-ahead, so this milestone is **not fully done**: the real-build check below
+is outstanding.
+
+**What was verified instead (all green):**
+* The wheel ships `blokkol/migrations/*.sql`; a clean venv with only the wheel finds them and
+  `blokkol init` creates and migrates a database (Q-002 for installed packages).
+* The private-storage path works: `apps/gui/platform.py` reads `FLET_APP_STORAGE_DATA`, calls the
+  `paths.py` override, and a database created there survives a "restart" (a second `open_services`).
+  Covered by `tests/integration/test_packaging.py`.
+* `core/` and `adapters/` import no platform code (layering tests) and add no native dependency (D-010).
+* The GUI works at phone width (375 px) in a browser, and every screen drives through the `Host`
+  protocol with no business logic in the views.
+
+**Prepared, untested on a device:** `src/main.py` (entry for `flet build`), `[tool.flet]` in
+`pyproject.toml`, and `scripts/sync_migrations.py` which copies the master migrations next to the
+package because `flet build` packages `src/` only (the APK case flagged in AGENTS.md 15.2).
+
+**Risks to check on the first real build (in order):**
+1. The app starts at all (Flet's Python-on-Android runtime, `python-dateutil`/`tzdata` import).
+2. `import sqlite3` works on the bundled CPython and its SQLite is new enough. We need 3.24+
+   (`INSERT ... ON CONFLICT DO UPDATE` in `fx_rate`), `printf()` and recursive CTEs; WAL must be
+   allowed in the app-private directory.
+3. Migrations are found in the APK (run `scripts/sync_migrations.py` first).
+4. A transaction added, the app killed, the app restarted: the data is still there.
+
+**How to run it:** `python scripts/sync_migrations.py` then `flet build apk` (needs Java 17, the
+Flutter SDK and the Android SDK; `flet build` can fetch Flutter itself).
+
+**Decision rule:** if 1-4 pass, continue with Flet. If any fails and cannot be fixed inside
+`apps/gui/` or by a small, concrete change, keep `core/`, `adapters/` and `schema/` untouched and
+replace only `apps/gui/` (Kivy, or a Flutter/Dart UI reading the same SQLite schema). Do not refactor
+`core/` for Android unless a concrete failure demands it.
+
+## D-012 Flet 1.x notes (M5)
+Learned the hard way against Flet 1.1.4; keep when touching the GUI:
+* A control with `expand=True` must be a *direct* child of a Row or Column. Inside `Row(wrap=True)`
+  (a Flutter `Wrap`) or inside a Container it renders as a blank/grey box with no console error.
+  Use `ResponsiveRow` with `col={...}` for fields that must share a line and wrap on phones.
+* Wrapping a screen in an extra `Container(width=..., alignment=...)` blanked the screen, so content
+  simply fills the width.
+* Controls cannot `update()` unless attached to a page, so views talk to a small `Host` protocol
+  (`apps/gui/host.py`); tests pass a fake host and need no window.
+* `python scripts/gui_web.py` serves the GUI over a demo database for development. Flet may try to
+  `pip install` its web/CLI extras into whichever Python environment it finds, so install
+  `pip install -e ".[dev]"` first.
+
+## D-013 Editors save atomically (M5)
+`TransactionService.save_items(txn_id, drafts, patch)` applies a transaction patch and replaces the
+items in one unit of work (updates by id, adds, removes the rest) and refuses to over-allocate.
+`add_transaction(..., require_exact=False)` lets an editor with a live reconcile indicator save a
+partly allocated receipt, like incremental entry does. The pure arithmetic lives in
+`core/domain/reconcile.py` and is shared by the services and the indicator.
