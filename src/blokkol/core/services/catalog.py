@@ -101,6 +101,43 @@ class CatalogService:
                 raise NotFoundError(f"account not found: {name_or_id!r}")
             return account
 
+    # ------------------------------------------------------------------ lookups
+
+    def find_vendor(self, name: str) -> Vendor:
+        """Resolve an existing vendor by name; never creates one."""
+        with self._uow() as r:
+            vendor = r.vendors.get(name) or r.vendors.find_by_name(name)
+            if vendor is None:
+                raise NotFoundError(f"vendor not found: {name!r}")
+            return vendor
+
+    def find_category(self, name: str) -> Category:
+        """Resolve an existing category by id or name (first match if a name repeats)."""
+        with self._uow() as r:
+            found = r.categories.get(name)
+            if found is None:
+                wanted = " ".join(name.split()).casefold()
+                found = next(
+                    (c for c in r.categories.list(text=name) if c.name.casefold() == wanted), None
+                )
+            if found is None:
+                raise NotFoundError(f"category not found: {name!r}")
+            return found
+
+    def find_group(self, name: str) -> Group:
+        with self._uow() as r:
+            group = r.groups.get(name) or r.groups.find_by_name(name)
+            if group is None:
+                raise NotFoundError(f"group not found: {name!r}")
+            return group
+
+    def find_tag(self, name: str) -> Tag:
+        with self._uow() as r:
+            tag = r.tags.get(name) or r.tags.find_by_name(name)
+            if tag is None:
+                raise NotFoundError(f"tag not found: {name!r}")
+            return tag
+
     # ----------------------------------------------------------------- vendors
 
     def upsert_vendor(self, name: str, kind: str | None = None) -> Vendor:

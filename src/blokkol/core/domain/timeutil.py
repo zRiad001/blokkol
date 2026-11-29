@@ -42,5 +42,10 @@ def local_date(occurred_at: str, tz_offset_min: int) -> date:
     return (parse_utc_string(occurred_at) + timedelta(minutes=tz_offset_min)).date()
 
 
+def local_datetime(occurred_at: str, tz_offset_min: int) -> datetime:
+    """The naive wall-clock datetime the user experienced."""
+    return (parse_utc_string(occurred_at) + timedelta(minutes=tz_offset_min)).replace(tzinfo=None)
+
+
 def date_at_midnight_utc(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
