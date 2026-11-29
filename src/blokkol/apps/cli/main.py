@@ -567,7 +567,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _make_output_safe() -> None:
+    """Never crash while printing: unencodable characters become ``?`` on legacy code pages."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="replace")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _make_output_safe()
     args = build_parser().parse_args(argv)
     config = Config.from_db_arg(getattr(args, "db", None))
     as_json = bool(getattr(args, "json", False))

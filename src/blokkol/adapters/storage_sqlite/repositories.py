@@ -63,7 +63,7 @@ class _EntityRepo(Generic[T]):
         from_row: Callable[[sqlite3.Row], T],
         *,
         text_column: str | None = "name",
-        order_by: str = "name COLLATE NOCASE, id",
+        order_by: str = "casefold(name), id",
     ) -> None:
         self._conn = conn
         self._to_params = to_params
@@ -108,16 +108,16 @@ class _EntityRepo(Generic[T]):
         if not include_deleted:
             clauses.append("deleted_at IS NULL")
         if text and self._text_column:
-            clauses.append(f"{self._text_column} LIKE ? ESCAPE '\\'")
-            params.append(_like(text))
+            clauses.append(f"casefold({self._text_column}) LIKE ? ESCAPE '\\'")
+            params.append(_like(text.casefold()))
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"{self._select}{where} ORDER BY {self._order_by} LIMIT ?"
         params.append(-1 if limit is None else limit)
         return [self._from_row(row) for row in self._conn.execute(sql, params)]
 
     def find_by_name(self, name: str) -> T | None:
-        sql = f"{self._select} WHERE name = ? COLLATE NOCASE AND deleted_at IS NULL LIMIT 1"
-        row = self._conn.execute(sql, (name,)).fetchone()
+        sql = f"{self._select} WHERE casefold(name) = ? AND deleted_at IS NULL LIMIT 1"
+        row = self._conn.execute(sql, (name.casefold(),)).fetchone()
         return None if row is None else self._from_row(row)
 
 
@@ -152,10 +152,10 @@ def _vendor_repo(conn: sqlite3.Connection) -> _EntityRepo[Vendor]:
 class _CategoryRepo(_EntityRepo[Category]):
     def find_child(self, name: str, parent_id: str | None) -> Category | None:
         sql = (
-            f"{self._select} WHERE name = ? COLLATE NOCASE AND deleted_at IS NULL "
+            f"{self._select} WHERE casefold(name) = ? AND deleted_at IS NULL "
             "AND parent_id IS ? LIMIT 1"
         )
-        row = self._conn.execute(sql, (name, parent_id)).fetchone()
+        row = self._conn.execute(sql, (name.casefold(), parent_id)).fetchone()
         return None if row is None else self._from_row(row)
 
 
@@ -426,11 +426,11 @@ class TransactionRepo:
             where.append("t.amount_minor <= ?")
             params.append(f.max_amount_minor)
         if f.text:
-            like = _like(f.text)
+            like = _like(f.text.casefold())
             where.append(
-                "(t.note LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM item i "
+                "(casefold(t.note) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM item i "
                 "WHERE i.transaction_id = t.id AND i.deleted_at IS NULL "
-                "AND i.name LIKE ? ESCAPE '\\'))"
+                "AND casefold(i.name) LIKE ? ESCAPE '\\'))"
             )
             params.extend([like, like])
         return prefix, where, params

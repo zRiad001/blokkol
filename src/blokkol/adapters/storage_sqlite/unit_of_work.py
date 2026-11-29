@@ -1,6 +1,6 @@
 """Transaction boundary for the SQLite adapter.
 
-Re-entrant: the outermost ``with`` issues BEGIN/COMMIT, nested ones use
+Re-entrant: the outermost ``with`` issues BEGIN IMMEDIATE/COMMIT, nested ones use
 SAVEPOINTs, so an inner failure that the caller handles rolls back only the
 inner writes. ``sqlite3.IntegrityError`` is translated into the domain's
 ``ConstraintViolation`` on the way out.
@@ -24,7 +24,10 @@ class SqliteUnitOfWork:
     def __enter__(self) -> SqliteRepositories:
         conn = self._db.connection
         if self._db._depth == 0:
-            conn.execute("BEGIN")
+            # IMMEDIATE takes the write lock up front, so concurrent writers queue behind
+            # busy_timeout instead of failing with "database is locked" when a read-then-write
+            # transaction tries to upgrade. In WAL mode readers are not blocked.
+            conn.execute("BEGIN IMMEDIATE")
         else:
             conn.execute(f"SAVEPOINT sp{self._db._depth}")
         self._db._depth += 1

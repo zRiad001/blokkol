@@ -85,3 +85,18 @@ def test_product_needs_a_known_base_unit(svc: Services) -> None:
         svc.catalog.find_product("cheese")
     updated = svc.catalog.upsert_product("Milk", "l", brand="Better Farm")
     assert updated.brand == "Better Farm"
+
+
+def test_names_match_case_insensitively_beyond_ascii(svc: Services) -> None:
+    """SQLite's NOCASE only folds ASCII; Azerbaijani/Turkish/German names must dedupe too."""
+    vendor = svc.catalog.upsert_vendor("Çörək Evi")
+    assert svc.catalog.upsert_vendor("çörək evi").id == vendor.id
+    assert svc.catalog.find_vendor("ÇÖRƏK EVİ".replace("İ", "i")).id == vendor.id
+    assert svc.catalog.upsert_category("Ərzaq").id == svc.catalog.upsert_category("ərzaq").id
+    assert (
+        svc.catalog.upsert_group("Straße").id == svc.catalog.upsert_group("STRASSE").id
+    )  # ß folds to ss
+    assert svc.catalog.add_account("Əsas hesab", "bank", "EUR").name == "Əsas hesab"
+    assert svc.catalog.find_account("əsas HESAB").name == "Əsas hesab"
+    assert [v.name for v in svc.catalog.list_vendors("ÇÖRƏK")] == ["Çörək Evi"]
+    assert len(svc.catalog.list_vendors()) == 1

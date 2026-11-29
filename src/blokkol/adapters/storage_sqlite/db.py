@@ -32,6 +32,10 @@ def find_migrations_dir() -> Path:
     raise MigrationError("could not find the migrations directory")
 
 
+def _casefold(value: str | None) -> str | None:
+    return None if value is None else value.casefold()
+
+
 def connect(path: str | os.PathLike[str]) -> sqlite3.Connection:
     """Open a connection with foreign keys on and WAL journaling (file databases).
 
@@ -41,6 +45,8 @@ def connect(path: str | os.PathLike[str]) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # SQLite's NOCASE/LIKE only fold ASCII; names like "Əsas"/"əsas" need real Unicode folding.
+    conn.create_function("casefold", 1, _casefold, deterministic=True)
     conn.execute("PRAGMA busy_timeout = 5000")
     if str(path) != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL")

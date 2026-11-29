@@ -21,7 +21,7 @@ service validation cover the invariants.
 
 ## D-004 Re-entrant unit of work with SAVEPOINTs (M1)
 Services call each other (recurrence generation calls `TransactionService`). The outermost
-`with uow` does BEGIN/COMMIT; nested ones use SAVEPOINTs so a handled inner failure rolls back only
+`with uow` does BEGIN IMMEDIATE/COMMIT (see D-015); nested ones use SAVEPOINTs so a handled inner failure rolls back only
 the inner writes. `sqlite3.IntegrityError` is translated to `ConstraintViolation`.
 
 ## D-005 Autocommit connection (M1)
@@ -108,3 +108,16 @@ items in one unit of work (updates by id, adds, removes the rest) and refuses to
 `add_transaction(..., require_exact=False)` lets an editor with a live reconcile indicator save a
 partly allocated receipt, like incremental entry does. The pure arithmetic lives in
 `core/domain/reconcile.py` and is shared by the services and the indicator.
+
+## D-014 Unicode-aware name matching (final verification)
+SQLite's `COLLATE NOCASE` and `LIKE` only fold ASCII, so "Əsas hesab" and "əsas hesab" were treated
+as different names and `upsert_*` would have created duplicates (a real bug for Azerbaijani, Turkish
+and German names, found by `test_robustness.py`). Every connection now registers a deterministic
+`casefold()` SQL function; name lookups, text search and ordering compare `casefold()` values on both
+sides (`ß` matches `ss`). No schema change.
+
+## D-015 Writers queue instead of failing (final verification)
+With a deferred `BEGIN`, a transaction that read and then wrote could fail instantly with
+"database is locked" when another connection wrote in between, regardless of `busy_timeout`
+(4 concurrent writers lost 3 of 4 in a test). The outermost unit of work now uses `BEGIN IMMEDIATE`,
+so writers wait their turn up to `busy_timeout` (5 s); in WAL mode readers are not blocked.

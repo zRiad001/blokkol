@@ -228,3 +228,18 @@ def test_import_csv_command_is_rerunnable(cli: Cli) -> None:
     assert "imported 6, skipped 0" in first and "warning: line 7" in first
     assert "imported 0, skipped 6" in cli.run(*args)
     assert len(cli.json("list", "--limit", "100")) == 6  # type: ignore[arg-type]
+
+
+def test_legacy_console_encoding_never_crashes_the_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp437"))
+    code = main(["account", "add", "Əsas hesab", "--db", str(tmp_path / "legacy.db")])
+    sys.stdout.flush()
+    assert code == 0
+    assert b"sas hesab" in raw.getvalue()  # the name is printed, the unencodable letter becomes '?'
+    assert main(["account", "list", "--json", "--db", str(tmp_path / "legacy.db")]) == 0
